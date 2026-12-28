@@ -111,5 +111,9 @@ one switch, in a file you own, rather than a second mechanism to remember.
   decision you've already assessed against Beck's four rules, put it in `.reek.yml`
   or `.rubycritic.yml`. Refactoring against your own judgment to please a tool is
   how the score goes up and the code gets worse.
+- **Share logic, repeat declarations.** Rubycritic scores two classes with the same
+  `belongs_to` and `validates` lower than two classes that include a module hiding
+  them. The first is easier to read. The hook and `/simplify-with-analysis` both say
+  so, and leave real repeated logic to be extracted.
 - **Feature and refactor commits stay separate.** The hook's skip-on-`refactor`
   behaviour assumes you're keeping them apart.
