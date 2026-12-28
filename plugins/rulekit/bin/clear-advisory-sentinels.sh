@@ -18,7 +18,7 @@ ROOT="$CLAUDE_PROJECT_DIR/tmp/.claude-advisory"
 
 if [ -n "$SESSION_ID" ] && [ -d "$ROOT/$SESSION_ID" ]; then
   find "$ROOT/$SESSION_ID" -mindepth 1 -maxdepth 1 \
-    ! -name snapshots ! -name turn-snapshots ! -name turn-base ! -name turn-closed \
+    ! -name snapshots ! -name turn-snapshots ! -name turn-base ! -name turn-closed ! -name worktrees \
     ! -name stop-continuations ! -name judge-down ! -name judge.log \
     -exec rm -rf {} +
 fi

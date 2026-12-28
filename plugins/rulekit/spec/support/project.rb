@@ -1,6 +1,7 @@
 require 'fileutils'
 require 'json'
 require 'open3'
+require 'pathname'
 require 'tmpdir'
 
 # A throwaway project for the hooks to run against, and the hooks themselves.
@@ -98,6 +99,13 @@ class Project
 
   def sweep(payload, *args, **options)
     run('post-write-sweep.rb', payload, *args, **options)
+  end
+
+  # One tool call as track-worktrees.rb sees it: before, the call itself, after.
+  def tracked(payload, **options)
+    before = run('track-worktrees.rb', payload, **options)
+    yield if block_given?
+    [before, run('track-worktrees.rb', payload, **options)]
   end
 
   # stop-rules-check.rb --record, as on SessionStart and UserPromptSubmit.

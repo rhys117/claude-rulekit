@@ -150,7 +150,9 @@ class RulesRunner
   # rule whose glob + pattern match it, and records the ones that fire.
   # `new_content` is the lines the turn added to the file. A rule with a
   # detector file is not asked about: the detector already decided pre-write.
-  def apply_stop_rules(rules, file_path:, relative_path:, new_content:)
+  # A finding names the file by `label`, which tells one worktree's copy of a
+  # file from another's.
+  def apply_stop_rules(rules, file_path:, relative_path:, new_content:, label: relative_path)
     pending = stop_rules(rules).select do |name, rule|
       applies_to?(rule, relative_path, file_path) && matches_pattern?(rule, name, new_content)
     end
@@ -160,7 +162,7 @@ class RulesRunner
                               relative_path: relative_path, new_content: new_content)
     verdicts.each do |name, probability|
       rule = pending[name]
-      context = "#{relative_path}: #{rule['context']}"
+      context = "#{label}: #{rule['context']}"
 
       if probability >= threshold(rule['judge'], 'threshold', JudgeClient::DEFAULT_THRESHOLD)
         record(name: name, rule: rule, detector_result: { context: context })

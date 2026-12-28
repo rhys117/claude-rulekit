@@ -21,6 +21,10 @@
 # records the new state. A file that has not moved since the last Stop is not
 # asked about again, so a finding the agent chose to leave does not come back.
 #
+# Linked worktrees of the repository that the turn touched are judged the same
+# way, each against its own record; track-worktrees.rb notes them as they are
+# touched. See lib/turn_checkouts.rb.
+#
 # A record pass only starts a new turn once a Stop has let the last one end.
 # UserPromptSubmit also fires for task notifications and SessionStart for a
 # compaction, both mid-turn; recording then would pass the agent's own edits
@@ -48,9 +52,9 @@
 require 'json'
 require 'fileutils'
 require_relative '../lib/abide_rubric'
-require_relative '../lib/checkout_path'
 require_relative '../lib/judge_log'
 require_relative '../lib/rules_runner'
+require_relative '../lib/turn_checkouts'
 require_relative '../lib/working_tree'
 
 # How many times one turn may be kept open: the first finding, plus one
@@ -76,9 +80,6 @@ session_id = input['session_id'].to_s
 project_dir = ENV['CLAUDE_PROJECT_DIR'].to_s
 exit 0 if project_dir.empty?
 
-# Git follows the session's cwd into a worktree; rules stay on CLAUDE_PROJECT_DIR.
-git_dir = CheckoutPath.git_dir(input['cwd'], project_dir)
-
 rules = RulesRunner.enabled(AbideRubric.rules(project_dir).merge(RulesRunner.all_rules(project_dir, 'write')))
 runner = RulesRunner.from_env(
   script_name: 'stop-rules-check',
@@ -91,31 +92,32 @@ stop_rules = runner.stop_rules(rules)
 exit 0 if stop_rules.empty?
 
 session_dir = RulesRunner.session_dir(project_dir, session_id)
-snapshots = WorkingTree::Snapshots.new(File.join(session_dir, 'turn-snapshots'))
-was_initialized = snapshots.initialized?
-
-# The commit the turn started from, so work the agent committed before
-# stopping is judged too. Re-read on every pass, so a turn's Stops agree.
-turn_base = File.join(session_dir, 'turn-base')
 turn_closed = File.join(session_dir, 'turn-closed')
-if record_only && File.exist?(turn_base) && !File.exist?(turn_closed)
+checkouts = TurnCheckouts.new(project_dir, session_dir)
+project = checkouts.project
+was_initialized = project.snapshots.initialized?
+
+if record_only && project.recorded? && !File.exist?(turn_closed)
   JudgeLog.append(session_dir, event: 'record', skipped: 'turn still open')
   exit 0
 end
 
-FileUtils.rm_f(turn_closed) if record_only
-if record_only || !File.exist?(turn_base)
-  head = WorkingTree.git(git_dir, 'rev-parse', 'HEAD')&.strip
-  FileUtils.mkdir_p(session_dir)
-  File.write(turn_base, head.to_s)
+if record_only
+  checkouts.start_turn(File.exist?(turn_closed) ? File.mtime(turn_closed) : nil)
+  FileUtils.rm_f(turn_closed)
 end
-since = File.read(turn_base).strip
-since = nil if since.empty?
+project.start_from_head if record_only || !project.recorded?
 
-changes = WorkingTree.moved_files(git_dir, snapshots, since: since)
-exit 0 if changes.nil?
+project_changes = project.changes
+exit 0 if project_changes.nil?
+
+# [[checkout, its changes], ...]. A record pass leaves the worktrees alone:
+# each is recorded when a tool call first touches it.
+moved = [[project, project_changes]]
+moved += checkouts.worktrees.map { |worktree| [worktree, worktree.changes || []] } unless record_only
 
 rule_globs = stop_rules.each_value.flat_map { |rule| Array(rule['files']) }.uniq
+changes = moved.flat_map(&:last)
 judged = changes.select { |change| runner.matches_globs?(rule_globs, change.relative, change.absolute) }
 
 skipped = if record_only then 'record pass'
@@ -124,12 +126,13 @@ skipped = if record_only then 'record pass'
           elsif !runner.judge_configured? then 'judge not configured'
           end
 silent = !skipped.nil?
-snapshots.initialize! unless was_initialized
+project.snapshots.initialize! unless was_initialized
 
 if record_only
-  JudgeLog.append(session_dir, event: 'record', since: since)
+  JudgeLog.append(session_dir, event: 'record', since: project.since)
 else
-  JudgeLog.append(session_dir, event: 'stop', moved: changes.length, judged: judged.length, skipped: skipped)
+  JudgeLog.append(session_dir, event: 'stop', moved: changes.length, judged: judged.length, skipped: skipped,
+                               worktrees: moved.drop(1).map { |worktree, _| worktree.path })
 end
 
 # Continuations this turn. Only a fresh prompt starts the count again.
@@ -137,19 +140,23 @@ counter = File.join(session_dir, 'stop-continuations')
 FileUtils.rm_f(counter) if record_only
 
 queue = Queue.new
-WorkingTree.each_addition(git_dir, snapshots, changes) do |change, added|
-  queue << [change, added] if !silent && judged.include?(change)
+moved.each do |checkout, checkout_changes|
+  WorkingTree.each_addition(checkout.path, checkout.snapshots, checkout_changes) do |change, added|
+    label = checkout.equal?(project) ? change.relative : change.absolute
+    queue << [change, added, label] if !silent && judged.include?(change)
+  end
 end
 queue.close
 
 Array.new([JUDGE_THREADS, queue.size].min) do
   Thread.new do
-    while (change, added = queue.pop)
+    while (change, added, label = queue.pop)
       runner.apply_stop_rules(
         stop_rules,
         file_path: change.absolute,
         relative_path: change.relative,
         new_content: added,
+        label: label,
       )
     end
   end
