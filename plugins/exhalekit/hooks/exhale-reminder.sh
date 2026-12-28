@@ -16,7 +16,11 @@ fi
 PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$(pwd)}"
 
 if [ -x "$PROJECT_DIR/bin/diff-quality" ]; then
-  EVIDENCE="Run \`bin/diff-quality --no-browser\` to check for rubycritic regressions against the base branch. For a deeper pass that includes tests and coverage, the user can run /simplify-with-analysis explicitly."
+  # Some projects extend the script to run tests, which is too slow after every
+  # commit. Older copies without the flag read it as a base branch.
+  FLAGS="--no-browser"
+  grep -q -- '--no-tests' "$PROJECT_DIR/bin/diff-quality" && FLAGS="$FLAGS --no-tests"
+  EVIDENCE="Run \`bin/diff-quality $FLAGS\` to check for rubycritic regressions against the base branch. For a deeper pass that includes tests and coverage, the user can run /simplify-with-analysis explicitly."
 else
   EVIDENCE="This project has no \`bin/diff-quality\` yet — the user can run /exhale-init to install it, which makes the next exhale evidence-backed rather than from memory."
 fi
