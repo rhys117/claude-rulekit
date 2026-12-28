@@ -319,13 +319,14 @@ glob, pattern, detector rules           `judge:` rules only
 - **A finding the agent leaves alone does not come back.** Only files that moved since the last `Stop` are asked about.
 - **Your own edits between turns are not judged.** The working tree is recorded again on each prompt that starts a new turn. A task notification or a `/compact` mid-turn fires the same hooks, but the record only resets once a `Stop` has let the last turn end, so the agent's own edits stay in view.
 - **Committing before `Stop` does not dodge the judge.** Files touched by commits made since the prompt are judged too, against their content when the turn began. Merge commits, and what they bring in from other branches, are left out.
+- **Worktrees the turn touches are judged too**, even when the session never moves into them. A write or shell call that names a linked worktree of the same repository, or runs in one, has it recorded before the call goes ahead, and `Stop` judges what changed there since. Worktrees no call touched are left alone. A path the hook cannot read from the command, such as one held in a variable set by an earlier call, is not seen, and neither is a worktree removed before `Stop`.
 - **Write rules only.** `judge:` on a tool rule is skipped; see [what each kind supports](#how-rules-work).
 - **A detector file still wins.** A rule with one is decided before the write as usual and never sent to the judge.
 - **It is opt in and fails open.** With no key and no URL set, nothing is sent. If the judge is unreachable, `judge:` rules stay silent.
 
 It needs a git repo, like the post-write sweep. It stays silent when more than 100 files a `judge:` rule covers moved at once, since that is history arriving rather than a turn's work; other files do not count. Up to six requests run at a time.
 
-Every pass and request is logged to `tmp/.claude-advisory/<session_id>/judge.log`, one JSON line each: what moved, what was judged, why a pass sent nothing, and each request's file, rules, status and time.
+Every pass and request is logged to `tmp/.claude-advisory/<session_id>/judge.log`, one JSON line each: what moved, what was judged, which worktrees were looked at, why a pass sent nothing, and each request's file, rules, status and time.
 
 | Env | Default | |
 |---|---|---|
@@ -446,6 +447,7 @@ The sweep is not a substitute for the pre-write hooks; catching a write before i
 | `PreToolUse` on `Edit`, `MultiEdit`, `Write` | `write-rules-check.rb` | Write rules against the content about to be written |
 | `PreToolUse` on `Bash`, `Grep`, `Glob`, `Read` | `tool-rules-check.rb` | Tool rules against the command, search or path |
 | `PostToolUse` on every tool | `post-write-sweep.rb` | The same write rules against what changed on disk |
+| `PreToolUse` and `PostToolUse` on writes, `Bash` and MCP tools | `track-worktrees.rb` | Nothing itself; notes the linked worktrees a call touches, so `Stop` can judge them |
 | `UserPromptSubmit` | `stop-rules-check.rb --record` | Records the working tree, so your own edits between turns are not judged |
 | `Stop` | `stop-rules-check.rb` | `judge:` rules against what the turn added, and an [Abide rubric](#abide-rubrics-optional) when switched on |
 | `SessionStart` | cleanup, then both recorders | Clears the session's "once" sentinels, keeping the recorders' snapshots, and records the starting state |
@@ -484,11 +486,13 @@ claude-rulekit/
     │   │   ├── tool-rules-check.rb           # Bash/Grep/Glob/Read engine
     │   │   ├── post-write-sweep.rb           # replays write.yml over writes that bypassed the tools
     │   │   ├── stop-rules-check.rb           # judges `judge:` rules over the turn's changes on Stop
+    │   │   ├── track-worktrees.rb           # notes the worktrees a turn touches, for the Stop hook
     │   │   ├── rules-rubric.rb               # sources + validate for /rules-compile
     │   │   └── clear-advisory-sentinels.sh   # SessionStart sentinel cleanup
     │   ├── lib/
     │   │   ├── rules_runner.rb               # shared matching, sentinels, output
     │   │   ├── working_tree.rb               # what changed on disk, for the sweep and the Stop hook
+    │   │   ├── turn_checkouts.rb             # the worktrees a turn touched, for the Stop hook
     │   │   ├── checkout_path.rb              # a path relative to the git checkout that contains it
     │   │   ├── judge_client.rb               # optional `judge:` rules; the model backend lives here
     │   │   ├── judge_log.rb                  # judge.log: each Stop pass and judge request
@@ -500,6 +504,7 @@ claude-rulekit/
     │   ├── Gemfile                           # rspec, for the suite only; the hooks need no gems
     │   ├── spec/                             # bundle exec rspec
     │   │   ├── judge_spec.rb                 # `judge:` rules and the Stop hook against a fake server
+    │   │   ├── judge_worktree_spec.rb        # the same over worktrees edited by path
     │   │   ├── abide_rubric_spec.rb          # an Abide rubric judged on Stop
     │   │   ├── rubric_spec.rb                # generated rubric files, sources and validate
     │   │   ├── presets/
