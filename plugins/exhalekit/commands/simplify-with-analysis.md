@@ -39,6 +39,10 @@ Follow these steps in order:
    - Any new smell *types* introduced on changed files.
    - Honour any known false positives the project documents in its `CLAUDE.md` or
      ignore configs, and do not re-litigate them.
+   - A lower grade or a `DuplicateCode` smell that comes only from two classes
+     stating the same declaration (an association, a validation, a one-line call) is
+     **Acceptable**, not a regression. Extracting a module to clear it hides what
+     each class does. Repeated logic is still Genuine.
 
 4. Check diff coverage with undercover, if the project has it installed (look for
    `undercover` and `simplecov` in the `Gemfile`). It reads the

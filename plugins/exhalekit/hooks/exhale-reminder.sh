@@ -16,7 +16,11 @@ fi
 PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$(pwd)}"
 
 if [ -x "$PROJECT_DIR/bin/diff-quality" ]; then
-  EVIDENCE="Run \`bin/diff-quality --no-browser --no-tests\` to check for rubycritic regressions against the base branch. For a deeper pass that includes tests and coverage, the user can run /simplify-with-analysis explicitly."
+  # Some projects extend the script to run tests, which is too slow after every
+  # commit. Older copies without the flag read it as a base branch.
+  FLAGS="--no-browser"
+  grep -q -- '--no-tests' "$PROJECT_DIR/bin/diff-quality" && FLAGS="$FLAGS --no-tests"
+  EVIDENCE="Run \`bin/diff-quality $FLAGS\` to check for rubycritic regressions against the base branch. For a deeper pass that includes tests and coverage, the user can run /simplify-with-analysis explicitly."
 else
   EVIDENCE="This project has no \`bin/diff-quality\` yet — the user can run /exhale-init to install it, which makes the next exhale evidence-backed rather than from memory."
 fi
@@ -24,7 +28,7 @@ fi
 jq -n --arg evidence "$EVIDENCE" '{
   hookSpecificOutput: {
     hookEventName: "PostToolUse",
-    additionalContext: ("Exhale. You just committed a feature/fix. Review the changes for simplicity, duplication, and design quality. " + $evidence + " Do not skip this step.")
+    additionalContext: ("Exhale. You just committed a feature/fix. Review the changes for simplicity, duplication, and design quality. Share logic, but let each class state its own declarations: do not extract a small module that hides associations, validations or one-line calls to remove repetition or raise a score. " + $evidence + " Do not skip this step.")
   }
 }'
 exit 0
