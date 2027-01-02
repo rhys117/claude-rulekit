@@ -23,6 +23,10 @@
 # it. Updating the snapshot is also what stops a rule re-firing on every
 # subsequent tool call: once swept, a file shows no delta until it changes again.
 #
+# A command that edits a file and commits it leaves `git status` clean, so after
+# a `git commit` the files committed since the last sweep count as well. Commits
+# that arrive any other way (`gh pr checkout`) are someone else's history.
+#
 # What it deliberately ignores
 # ----------------------------
 #   * the file an Edit/MultiEdit/Write/NotebookEdit just wrote — the pre-write
@@ -51,6 +55,8 @@ GIT_STATE_COMMAND = /\bgit\s+(?:-\S+\s+|--\S+\s+)*
                      (?:checkout|switch|restore|reset|rebase|merge|stash|pull|
                         cherry-pick|revert|apply|clean|am|bisect)\b/x
 
+GIT_COMMIT_COMMAND = /\bgit\s+(?:-[Cc]\s+\S+\s+|-\S+\s+)*commit\b(?!-)/
+
 # The path an already-vetted tool call wrote, if this event is one.
 def pre_checked_path(input, project_dir)
   return nil unless PRE_CHECKED_TOOLS.include?(input['tool_name'].to_s)
@@ -60,10 +66,8 @@ def pre_checked_path(input, project_dir)
   raw.empty? ? nil : WorkingTree.real_path(File.expand_path(raw, project_dir))
 end
 
-def git_state_command?(input)
-  return false unless input['tool_name'].to_s == 'Bash'
-
-  GIT_STATE_COMMAND.match?(input.dig('tool_input', 'command').to_s)
+def bash_command?(input, pattern)
+  input['tool_name'].to_s == 'Bash' && pattern.match?(input.dig('tool_input', 'command').to_s)
 end
 
 input = begin
@@ -87,15 +91,18 @@ exit 0 if rules.empty?
 snapshots = WorkingTree::Snapshots.new(File.join(RulesRunner.session_dir(project_dir, session_id), 'snapshots'))
 was_initialized = snapshots.initialized?
 
-candidates = WorkingTree.moved_files(git_dir, snapshots)
+since = snapshots.head(git_dir) if bash_command?(input, GIT_COMMIT_COMMAND)
+candidates = WorkingTree.moved_files(git_dir, snapshots, since: since)
 exit 0 if candidates.nil?
+
+snapshots.record_head(git_dir, WorkingTree.git(git_dir, 'rev-parse', 'HEAD')&.strip)
 
 # Record-only passes: the starting state of a session, a changeset too big to
 # be authored code, and git moving its own state.
 silent = bootstrap ||
          !was_initialized ||
          candidates.length > WorkingTree::MAX_FILES ||
-         git_state_command?(input)
+         bash_command?(input, GIT_STATE_COMMAND)
 snapshots.initialize! unless was_initialized
 
 runner = RulesRunner.from_env(

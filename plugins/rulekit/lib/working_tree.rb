@@ -65,7 +65,24 @@ module WorkingTree
       FileUtils.rm_f(Dir.glob(File.join(@dir, '*')) - kept)
     end
 
+    # The commit `checkout` was on when last swept. Kept per checkout, since the
+    # sweep follows the session's cwd from one to another.
+    def head(checkout)
+      path = head_path(checkout)
+      File.exist?(path) ? File.read(path) : nil
+    end
+
+    def record_head(checkout, commit)
+      FileUtils.mkdir_p(@dir)
+      File.write(head_path(checkout), commit.to_s)
+    end
+
     private
+
+    # A dotfile, so keep_only does not take it for a snapshot.
+    def head_path(checkout)
+      File.join(@dir, ".head-#{Digest::SHA256.hexdigest(checkout)}")
+    end
 
     def marker
       File.join(@dir, '.initialized')

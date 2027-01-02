@@ -411,12 +411,14 @@ PostToolUse(*)          →  rules see the lines that did get written
 
 **How it decides what is new.** `git status` supplies the candidate set — cheap, and it honours `.gitignore`. Content comes from a per session snapshot of each file's last seen state under `tmp/.claude-advisory/<session_id>/snapshots/`, so `new_content` is the lines that one tool call added: not the whole file, and not the whole branch diff. A tracked file with no snapshot yet falls back to its `HEAD` version, so a one line `sed` into a committed file does not re-flag everything already in it. Writing the snapshot back is also what stops a rule re-firing on every later tool call — once swept, a file shows no delta until it changes again. A snapshot is dropped once git stops calling its file dirty, because it was deleted, committed or reverted, so the same lines written again are checked again.
 
+**Edit and commit in one command.** `sed -i … && git commit` leaves `git status` clean, so after a `git commit` the sweep also reads the files committed since it last looked. It goes by the command: commits that arrive another way, such as `gh pr checkout`, are not read.
+
 **What it deliberately ignores.**
 
 | Ignored | Why |
 |---|---|
 | The file an `Edit`/`MultiEdit`/`Write`/`NotebookEdit` just wrote | The `PreToolUse` hook already checked that content; re-checking would warn twice |
-| `git checkout`, `rebase`, `stash`, `reset`, … | That is history arriving, not the agent authoring code |
+| `git checkout`, `rebase`, `stash`, `reset`, … | That is history arriving, not the agent authoring code. An edit made in the same command is skipped with it |
 | More than 25 files moving in one tool call | Same reason, for whatever the command list misses. Counted against what changed since the last sweep, not against everything the branch has dirty, so a big working tree does not switch the sweep off |
 | The first sweep of a session | It only records the starting state, so a dirty branch does not flood the first tool call |
 | Files over 512KB, and binaries | Generated or vendored, not hand written |
@@ -505,6 +507,7 @@ claude-rulekit/
     │   ├── spec/                             # bundle exec rspec
     │   │   ├── judge_spec.rb                 # `judge:` rules and the Stop hook against a fake server
     │   │   ├── judge_worktree_spec.rb        # the same over worktrees edited by path
+    │   │   ├── sweep_commit_spec.rb          # the sweep over an edit its own command committed
     │   │   ├── abide_rubric_spec.rb          # an Abide rubric judged on Stop
     │   │   ├── rubric_spec.rb                # generated rubric files, sources and validate
     │   │   ├── presets/
